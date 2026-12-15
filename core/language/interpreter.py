@@ -20,6 +20,8 @@ import operator
 from dataclasses import dataclass
 
 from core.errors import ActionError, EvaluationError, ValidationError
+from core.language.ast_nodes import to_source
+from core.protocols import HouseView
 from core.registry import get_action
 
 # Comparison symbols mapped to plain functions (first-class functions, Lab 5).
@@ -86,7 +88,7 @@ def check_arguments(name, action, values) -> None:
 
 
 class Interpreter(NodeVisitor):
-    def __init__(self, house):
+    def __init__(self, house: HouseView):
         self.house = house
 
     # ---------- public API ----------
@@ -154,3 +156,32 @@ class Interpreter(NodeVisitor):
             action=node.name,
             targets=tuple(device.device_id for device in devices),
         )
+
+
+class TracingInterpreter(Interpreter):
+    """An Interpreter that writes down every visit it makes (Lab 6: a subclass
+    overrides visit() and still calls the parent's with super()).
+
+    The UI shows `trace` so you can see the tree being walked step by step.
+    """
+
+    def __init__(self, house: HouseView):
+        super().__init__(house)
+        self.trace = []
+        self._depth = 0
+
+    def visit(self, node):
+        step = {
+            "depth": self._depth,
+            "method": f"visit_{type(node).__name__}",
+            "source": to_source(node),
+        }
+        self.trace.append(step)
+        self._depth += 1
+        try:
+            result = super().visit(node)
+        finally:
+            self._depth -= 1
+        plain = isinstance(result, (bool, int, float, str))
+        step["result"] = result if plain else repr(result)
+        return result

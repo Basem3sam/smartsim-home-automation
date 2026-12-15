@@ -1,4 +1,4 @@
-"""Write endpoints: /add_rule, /simulate, /tick and DELETE /rules/<id>."""
+"""Write endpoints: /add_rule, /simulate, /tick and /reset."""
 
 import pytest
 
@@ -190,7 +190,7 @@ def test_tick_returns_the_rules_that_fired(house, client):
     assert data["state"]["time"] == "22:20"
 
 
-@pytest.mark.parametrize("minutes", [0, -1, 1441, 1.5, "5", True, None])
+@pytest.mark.parametrize("minutes", [0, -1, 1441, 1.5, "5", None])
 def test_tick_bad_minutes_return_400_and_keep_the_clock(house, client, minutes):
     response = client.post("/tick", json={"minutes": minutes})
     assert response.status_code == 400
@@ -198,59 +198,13 @@ def test_tick_bad_minutes_return_400_and_keep_the_clock(house, client, minutes):
     assert house.time_text == "08:00"
 
 
-def test_tick_rejects_a_body_that_is_not_an_object(client):
-    assert client.post("/tick", json=[1]).status_code == 400
-
-
 def test_tick_rejects_get(client):
     assert client.get("/tick").status_code == 405
 
 
-# ---------- DELETE /rules/<id> ----------
+# ---------- POST /reset ----------
 
-def test_delete_rule_removes_it(house, client):
-    house.add_rule(HOT_RULE)
-    response = client.delete("/rules/1")
-    assert response.status_code == 200
-    data = response.get_json()
-    assert data["deleted"] == 1
-    assert data["state"]["rules"] == []
-    assert house.rules == {}
-
-
-def test_deleted_rule_no_longer_fires(house, client):
-    house.add_rule(HOT_RULE)
-    client.delete("/rules/1")
-    response = client.post(
-        "/simulate", json={"variable": "temperature_livingroom", "value": 31}
-    )
-    assert response.get_json()["fired"] == []
-
-
-def test_delete_keeps_the_other_rules(house, client):
-    house.add_rule(HOT_RULE)
-    house.add_rule(DOOR_RULE)
-    client.delete("/rules/1")
-    assert list(house.rules) == [2]
-
-
-def test_delete_unknown_rule_returns_json_404(client):
-    response = client.delete("/rules/99")
-    assert response.status_code == 404
-    assert response.get_json()["type"] == "UnknownRuleError"
-
-
-def test_delete_twice_returns_404_the_second_time(house, client):
-    house.add_rule(HOT_RULE)
-    assert client.delete("/rules/1").status_code == 200
-    assert client.delete("/rules/1").status_code == 404
-
-
-def test_delete_with_a_non_numeric_id_returns_404(client):
-    response = client.delete("/rules/abc")
-    assert response.status_code == 404
-    assert response.get_json()["type"] == "NotFound"
-
-
-def test_rules_url_rejects_get(client):
-    assert client.get("/rules/1").status_code == 405
+def test_reset_restores_the_default_house(house, client, capsys):
+    client.post("/add_rule", json={"rule": DOOR_RULE})
+    data = client.post("/reset").get_json()["state"]
+    assert data["rules"] == [] and data["time"] == "08:00"

@@ -5,6 +5,7 @@ syntactic analysis.
 Grammar (one method below per rule):
 
     rule          -> "IF" or_expr "THEN" action EOF
+    command       -> action EOF
     or_expr       -> and_expr ( "OR" and_expr )*
     and_expr      -> comparison ( "AND" comparison )*
     comparison    -> primary ( ( ">" | "<" | ">=" | "<=" | "==" | "!=" ) primary )?
@@ -95,14 +96,22 @@ class Parser:
         condition = self._or_expr()
         self._expect(TokenType.THEN, "'THEN'")
         action = self._action()
+        self._expect_end("rule")
+        return Rule(condition, action)
 
+    def parse_command(self) -> Action:
+        """command -> action EOF   e.g. turn_on(hallway_light), run right away."""
+        action = self._action()
+        self._expect_end("command")
+        return action
+
+    def _expect_end(self, what: str) -> None:
         token = self._peek()
         if token.type is not TokenType.EOF:
             raise ParseError(
-                f"Unexpected {self._describe(token)} after the end of the rule",
+                f"Unexpected {self._describe(token)} after the end of the {what}",
                 token.position,
             )
-        return Rule(condition, action)
 
     def _or_expr(self):
         left = self._and_expr()
@@ -188,3 +197,8 @@ class Parser:
 def parse(text: str) -> Rule:
     """Convenience wrapper: tokenize and parse a rule string in one call."""
     return Parser(tokenize(text)).parse_rule()
+
+
+def parse_command(text: str) -> Action:
+    """Tokenize and parse a single action such as turn_on(hallway_light)."""
+    return Parser(tokenize(text)).parse_command()

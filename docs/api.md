@@ -1,25 +1,15 @@
 # HTTP API
 
 All endpoints live in `app.py`. Requests and responses are JSON. The Flask
-layer only translates between HTTP and `core/`; no behaviour lives in it.
-
-Every request takes the app's lock, so the single `House` is never touched by
-two requests at once.
+layer only translates between HTTP and `core/`.
 
 ## Errors
 
-Every error leaves the API as JSON:
+An invalid rule or value gives **400**:
 
 ```json
 { "error": "Unknown variable 'humidity'", "type": "UnknownVariableError" }
 ```
-
-| Status | When |
-|---|---|
-| 400 | A rule or a value is invalid (`SmartSimError` subclasses, `ValueError`, a body that is not a JSON object) |
-| 404 | Unknown URL, unknown rule id, unknown device id |
-| 405 | Wrong HTTP method for the URL |
-| 500 | Unexpected bug. The message is always `"Internal server error"`; details stay in the server log |
 
 ## Reading state
 
@@ -41,30 +31,39 @@ The whole house, as returned by `House.snapshot()`:
 }
 ```
 
-It never runs rules and never changes anything.
-
 ### `GET /devices`
 Every device with its introspection data (`inspect`: type, `id()`, MRO, public
-attributes, state).
+attributes, state). The UI's Inspector panel shows it.
 
 ## Changing the house
 
-`/simulate`, `/tick`, `/add_rule`, `/reset`, `/devices/<id>/action` and
-`DELETE /rules/<id>` all return the new `state` (same shape as `GET /state`),
-so the page does not need a second request.
+Each of these returns the new `state` (same shape as `GET /state`) and an
+`explain` object that the page's Interpreter panel draws: what the lexer,
+parser and interpreter did. Its `kind` says which shape it has.
 
 ### `POST /add_rule`
 ```json
 { "rule": "IF temperature_livingroom > 28 THEN turn_on(AC_livingroom)" }
 ```
 Returns **201** `{ "rule": { "id": 1, "text": "..." }, "state": {...} }`.
-The rule is parsed and validated first; if it is invalid nothing is stored and
-the answer is 400. A new rule does not run until the next `/simulate` or
-`/tick`. Rules fire when their condition changes from false to true.
+The rule is parsed and validated first; if it is invalid nothing is stored.
+It runs on the next `/simulate` or `/tick`.
+`explain`: `{ "kind": "rule", "source", "tokens", "tree" }`.
 
 ### `DELETE /rules/<id>`
-Returns `{ "deleted": 1, "state": {...} }`. An unknown id gives 404.
-Ids are never reused.
+Removes a rule. Returns `{ "state": {...} }`; **400** if there is no such rule.
+
+### `POST /run`
+Runs one action right now, through the same Lexer -> Parser -> Validator ->
+Interpreter path as a rule (every button on the page uses this).
+
+```json
+{ "command": "set_brightness(hallway_light, 40)" }
+```
+`explain`: `{ "kind": "command", "source", "tokens", "tree", "trace", "targets" }`.
+`tokens` is the lexer output (`[{ "type": "IDENTIFIER", "value": "set_brightness" }, ...]`),
+`tree` the AST as nested objects, and `trace` one entry per `visit_` call:
+`{ "depth": 1, "method": "visit_FunctionCall", "source": "...", "result": ... }`.
 
 ### `POST /simulate`
 Sets one environment variable, then runs the rules.
@@ -72,49 +71,21 @@ Sets one environment variable, then runs the rules.
 ```json
 { "variable": "temperature_livingroom", "value": 31 }
 ```
-| Variable type | `value` |
-|---|---|
-| `time` | a string `"HH:MM"`, for example `"22:00"` |
-| on/off variables (`door_open`, `motion_detected`) | `true` or `false` |
-| numeric variables | a finite number (no strings, no booleans) |
-
-Returns `{ "fired": [{ "rule_id": 1, "action": "turn_on", "targets": ["AC_livingroom"] }], "state": {...} }`.
-A bad value or an unknown variable gives 400 and changes nothing.
+`time` takes `"HH:MM"`, on/off variables take `true`/`false`, the rest take a number.
+Returns `{ "fired": [{ "rule_id": 1, "action": "turn_on", "targets": ["AC_livingroom"] }], "state": {...}, "explain": {...} }`.
+`explain`: `{ "kind": "simulate", "variable", "before", "after", "checks" }`, where
+`checks` has one `{ "id", "source", "value", "trace" }` per rule (the condition
+evaluated after the change; `error` instead of `value` if it failed).
 
 ### `POST /tick`
-Moves the clock forward and runs the rules after **every minute**, so a rule
-such as `time == 22:00` is never skipped.
-
 ```json
 { "minutes": 30 }
 ```
-`minutes` is optional (default 1) and must be a whole number from 1 to 1440.
-The body may be empty. The clock wraps after 23:59. The answer has the same
-shape as `/simulate`.
-
-### `POST /devices/<id>/action`
-Runs one registered action on one device by hand (the UI buttons).
-
-```json
-{ "action": "set_brightness", "value": 40 }
-```
-`value` is left out for actions that take none (`turn_on`, `turn_off`).
-Only the registered actions can be called (`turn_on`, `turn_off`,
-`set_brightness`, `set_target_temp`), the same whitelist the rules use.
-Groups such as `all_lights` are not accepted here.
-
-Returns `{ "device": {...}, "state": {...} }`.
-It does not move the clock and does not run the rules.
-
-| Problem | Status | `type` |
-|---|---|---|
-| Unknown device | 404 | `UnknownTargetError` |
-| Action not registered | 400 | `UnknownActionError` |
-| Wrong number of values, or the device lacks that action | 400 | `ValidationError` |
-| Value is not a finite number | 400 | `ValueError` |
-| The device refuses the value (brightness 150) | 400 | `ActionError` |
+Moves the clock forward one minute at a time (default 1, at most 1440) and runs
+the rules after every minute, so `time == 22:00` is never skipped. Same answer
+shape as `/simulate`; `explain` is `{ "kind": "tick", "minutes", "before", "after", "checks" }`.
 
 ### `POST /reset`
-Throws the current house away and starts again from the default house: devices
-back to their start state, time 08:00, no rules, empty log, rule ids from 1.
-Returns `{ "state": {...} }`.
+Starts again from the default house. The old house loses its last reference,
+so each old device's `__del__` runs and prints `Device ... destroyed` in the
+server console (Lab 4). Returns `{ "state": {...}, "explain": { "kind": "reset", "destroyed": [ids] } }`.

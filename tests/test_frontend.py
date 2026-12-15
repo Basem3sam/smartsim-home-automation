@@ -20,7 +20,7 @@ INDEX_HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
 STYLE_CSS = (ROOT / "static" / "css" / "style.css").read_text(encoding="utf-8")
 MAIN_JS = (ROOT / "static" / "js" / "main.js").read_text(encoding="utf-8")
 
-REQUIRED_IDS = ["app-error", "clock", "floor-plan", "env-list", "rules-list", "log-list"]
+REQUIRED_IDS = ["app-error", "clock", "floor-plan", "details", "console"]
 
 # Ways to turn a string into live HTML or code.
 FORBIDDEN_IN_JS = [
@@ -82,7 +82,7 @@ def test_every_element_main_js_looks_up_is_in_the_page():
 
 
 def test_every_api_call_in_main_js_is_a_real_route():
-    calls = re.findall(r'api\(\s*"(GET|POST|DELETE)"\s*,\s*[`"\']([^`"\']+)', MAIN_JS)
+    calls = re.findall(r'(?:api|call)\(\s*"(GET|POST|DELETE)"\s*,\s*[`"\']([^`"\']+)', MAIN_JS)
     assert calls, "main.js should call the API"
     adapter = create_app().url_map.bind("localhost")
     for method, path in calls:

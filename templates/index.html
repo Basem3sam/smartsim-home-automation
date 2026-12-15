@@ -11,35 +11,54 @@
 
   <header class="topbar">
     <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
       <h1>SmartSim</h1>
-      <p>Smart home automation simulator</p>
     </div>
-    <div class="clock">
-      <span class="clock-label">House time</span>
+
+    <div class="time-controls" aria-label="House clock">
+      <span data-icon="clock"></span>
       <time id="clock">--:--</time>
+      <div class="segmented" role="group" aria-label="Advance the clock">
+        <button type="button" data-tick="1">+1 min</button>
+        <button type="button" data-tick="30">+30 min</button>
+      </div>
+      <form id="time-form">
+        <input id="time-input" type="text" required inputmode="numeric" placeholder="22:00"
+               pattern="([01][0-9]|2[0-3]):[0-5][0-9]" autocomplete="off" aria-label="Set the house time (HH:MM), press Enter">
+      </form>
     </div>
+
+    <button id="reset" type="button" class="icon-button"><span data-icon="reset"></span>Reset</button>
   </header>
 
   <main class="layout">
-    <section class="plan-section" aria-labelledby="plan-title">
-      <h2 id="plan-title">Floor plan</h2>
+    <section class="center" aria-label="Floor plan">
       <div id="floor-plan" class="floor-plan"></div>
     </section>
 
-    <aside class="side">
-      <section class="panel" aria-labelledby="env-title">
-        <h2 id="env-title">Environment</h2>
-        <dl id="env-list" class="env-list"></dl>
+    <aside id="side" class="side">
+      <section class="panel sidebar" aria-live="polite">
+        <div id="details"></div>
       </section>
 
-      <section class="panel" aria-labelledby="rules-title">
-        <h2 id="rules-title">Rules</h2>
-        <ul id="rules-list" class="rules-list"></ul>
-      </section>
-
-      <section class="panel" aria-labelledby="log-title">
-        <h2 id="log-title">Activity log</h2>
-        <ul id="log-list" class="log-list"></ul>
+      <section class="panel console-panel" aria-labelledby="console-title">
+        <div class="panel-head">
+          <h2 id="console-title">
+            <button id="console-toggle" type="button" class="section-toggle" aria-expanded="true" aria-controls="console-body">
+              <span data-icon="terminal"></span>Interpreter<span data-icon="down"></span>
+            </button>
+          </h2>
+          <button id="console-clear" type="button" class="link">Clear</button>
+        </div>
+        <div id="console-body" class="console-body">
+        <form id="command-form" class="command-form">
+          <span class="prompt" aria-hidden="true">&gt;</span>
+          <input id="command-input" type="text" autocomplete="off" spellcheck="false" required
+                 placeholder="turn_on(all_lights)" aria-label="Command to run">
+          <button type="submit" class="primary">Run</button>
+        </form>
+        <ol id="console" class="console"></ol>
+        </div>
       </section>
     </aside>
   </main>

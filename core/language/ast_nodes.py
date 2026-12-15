@@ -11,7 +11,7 @@ All nodes are frozen dataclasses, which gives us structural equality
 (Rule(...) == Rule(...)) for free — handy for testing the parser.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 
 class Node:
@@ -81,3 +81,48 @@ class Rule(Node):
     """A complete rule: IF <condition> THEN <action>."""
     condition: Node
     action: Action
+
+
+# ---------- turning a tree back into something readable (for the UI) ----------
+
+def _number(value) -> str:
+    return f"{value:g}"
+
+
+def _operand(child, parent_op: str) -> str:
+    """AND binds tighter than OR, so only an OR inside an AND needs brackets."""
+    text = to_source(child)
+    if parent_op == "AND" and getattr(child, "op", None) == "OR":
+        return f"({text})"
+    return text
+
+
+# A dispatch table: node class name -> function that writes that node as text.
+# Adding a node type means adding one entry, not another elif.
+SOURCE_WRITERS = {
+    "Identifier": lambda node: node.name,
+    "NumberLiteral": lambda node: _number(node.value),
+    "TimeLiteral": lambda node: f"{node.hour:02d}:{node.minute:02d}",
+    "Condition": lambda node: f"{to_source(node.left)} {node.op} {to_source(node.right)}",
+    "BinOp": lambda node: f"{_operand(node.left, node.op)} {node.op} {_operand(node.right, node.op)}",
+    "FunctionCall": lambda node: f"{node.name}({', '.join(to_source(a) for a in node.args)})",
+    "Action": lambda node: to_source(node.call),
+    "Rule": lambda node: f"IF {to_source(node.condition)} THEN {to_source(node.action)}",
+}
+
+
+def to_source(node) -> str:
+    """The rule-language text for a node: Condition(">", ...) -> 'temp > 26'."""
+    return SOURCE_WRITERS[type(node).__name__](node)
+
+
+def to_tree(node):
+    """A node as nested dicts, so the UI can draw the tree."""
+    if isinstance(node, tuple):
+        return [to_tree(item) for item in node]
+    if not isinstance(node, Node):
+        return node
+    tree = {"node": type(node).__name__}
+    for field in fields(node):
+        tree[field.name] = to_tree(getattr(node, field.name))
+    return tree

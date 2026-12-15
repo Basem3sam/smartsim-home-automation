@@ -53,6 +53,29 @@ KEYWORDS = {
 }
 
 
+# Dispatch table for punctuation and operators: text -> token type.
+# Two-character operators are tried first, so ">=" wins over ">".
+# This replaces a long if/elif chain (one branch per symbol); adding an
+# operator is now one new line here.
+SYMBOLS = {
+    ">=": TokenType.GTE,
+    "<=": TokenType.LTE,
+    "==": TokenType.EQ,
+    "!=": TokenType.NEQ,
+    ">": TokenType.GT,
+    "<": TokenType.LT,
+    "(": TokenType.LPAREN,
+    ")": TokenType.RPAREN,
+    ",": TokenType.COMMA,
+}
+
+# Characters that only make sense as the start of a two-character operator.
+HALF_OPERATORS = {
+    "=": "Expected '==' but found a single '='",
+    "!": "Expected '!=' but found a single '!'",
+}
+
+
 @dataclass(frozen=True)
 class Token:
     type: TokenType
@@ -126,6 +149,18 @@ class Lexer:
 
         return Token(TokenType.NUMBER, float(self.text[start:self.pos]), start)
 
+    def _read_symbol(self) -> Token:
+        """Look the symbol up in SYMBOLS instead of testing each one with elif."""
+        start = self.pos
+        for size in (2, 1):
+            text = self.text[start:start + size]
+            token_type = SYMBOLS.get(text)
+            if token_type is not None:
+                self.pos += size
+                return Token(token_type, text, start)
+        char = self._peek()
+        raise LexerError(HALF_OPERATORS.get(char, f"Unexpected character {char!r}"), start)
+
     # ---------- main loop ----------
 
     def tokenize(self) -> list:
@@ -138,49 +173,12 @@ class Lexer:
                 self._advance()
                 continue
 
-            start = self.pos
-
             if char.isalpha() or char == "_":
                 tokens.append(self._read_identifier_or_keyword())
             elif char.isdigit() or (char == "-" and self._peek(1).isdigit()):
                 tokens.append(self._read_number_or_time())
-            elif char == "(":
-                self._advance()
-                tokens.append(Token(TokenType.LPAREN, "(", start))
-            elif char == ")":
-                self._advance()
-                tokens.append(Token(TokenType.RPAREN, ")", start))
-            elif char == ",":
-                self._advance()
-                tokens.append(Token(TokenType.COMMA, ",", start))
-            elif char == ">":
-                self._advance()
-                if self._peek() == "=":
-                    self._advance()
-                    tokens.append(Token(TokenType.GTE, ">=", start))
-                else:
-                    tokens.append(Token(TokenType.GT, ">", start))
-            elif char == "<":
-                self._advance()
-                if self._peek() == "=":
-                    self._advance()
-                    tokens.append(Token(TokenType.LTE, "<=", start))
-                else:
-                    tokens.append(Token(TokenType.LT, "<", start))
-            elif char == "=":
-                self._advance()
-                if self._peek() != "=":
-                    raise LexerError("Expected '==' but found a single '='", start)
-                self._advance()
-                tokens.append(Token(TokenType.EQ, "==", start))
-            elif char == "!":
-                self._advance()
-                if self._peek() != "=":
-                    raise LexerError("Expected '!=' but found a single '!'", start)
-                self._advance()
-                tokens.append(Token(TokenType.NEQ, "!=", start))
             else:
-                raise LexerError(f"Unexpected character {char!r}", start)
+                tokens.append(self._read_symbol())
 
         tokens.append(Token(TokenType.EOF, "", len(self.text)))
         return tokens

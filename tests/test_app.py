@@ -75,27 +75,7 @@ def test_app_uses_the_default_house_when_none_is_given():
     assert len(data["devices"]) == 5
 
 
-def test_each_app_has_its_own_house():
-    first, second = create_app(), create_app()
-    first_house = first.extensions["smartsim"].house
-    first_house.get_device("hallway_light").turn_on()
-    second_house = second.extensions["smartsim"].house
-    assert second_house.get_device("hallway_light").is_on is False
-
-
-# ---------- JSON errors ----------
-
-def test_unknown_url_returns_json_404(client):
-    response = client.get("/nope")
-    assert response.status_code == 404
-    assert response.get_json()["type"] == "NotFound"
-
-
-def test_wrong_method_returns_json_405(client):
-    response = client.post("/state")
-    assert response.status_code == 405
-    assert response.get_json()["type"] == "MethodNotAllowed"
-
+# ---------- errors ----------
 
 @pytest.mark.parametrize("error", [UnknownVariableError, ValueError])
 def test_rule_and_value_errors_return_400(house, client, monkeypatch, error):
@@ -110,15 +90,3 @@ def test_rule_and_value_errors_return_400(house, client, monkeypatch, error):
         "type": error.__name__,
     }
 
-
-def test_unexpected_error_returns_a_generic_500(house, client, monkeypatch):
-    def fail():
-        raise RuntimeError("secret details")
-
-    monkeypatch.setattr(house, "snapshot", fail)
-    response = client.get("/state")
-    assert response.status_code == 500
-    assert response.get_json() == {
-        "error": "Internal server error",
-        "type": "InternalError",
-    }

@@ -7,6 +7,16 @@ text -> Lexer -> Parser -> AST -> Validator  (once, when the rule is added)
                                -> Interpreter (on every run_rules() call)
 ```
 
+A single command such as `turn_on(hallway_light)` (`POST /run`, every button
+in the UI) takes the same path through `parse_command()` and
+`House.run_command()`, and runs right away.
+
+## Tracing
+
+`TracingInterpreter(Interpreter)` overrides `visit()`: it writes down the
+method name, the node as text (`to_source()`), the depth and the result,
+then calls `super().visit(node)`. The UI's Interpreter panel draws that list.
+
 ## Visitor pattern
 
 `NodeVisitor.visit(node)` calls `visit_<ClassName>` using `getattr`. Both
@@ -32,6 +42,5 @@ text -> Lexer -> Parser -> AST -> Validator  (once, when the rule is added)
   `run_rules()`.
 - Rules run in the order they were added.
 - A runtime error is written to the activity log and does not stop other rules.
-  The same error is not repeated on every tick.
 - A failed action is not retried until the condition becomes false, then true.
 - A group action is not atomic: if one device fails, earlier ones stay changed.

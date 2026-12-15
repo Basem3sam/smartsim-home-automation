@@ -49,5 +49,12 @@ class Device(ABC):
             **self.get_state(),
         }
 
+    def __del__(self):
+        """Destructor: runs when the last reference to this device is gone."""
+        try:
+            print(f"Device {self.device_id} destroyed", flush=True)
+        except Exception:  # print may already be gone at interpreter exit
+            pass
+
     def __repr__(self) -> str:
         return f"{type(self).__name__}(id={self.device_id!r}, room={self.room!r})"

@@ -7,6 +7,7 @@ per rule — and consumes the tokens produced by `core/language/lexer.py`.
 
 ```
 rule          → "IF" or_expr "THEN" action EOF
+command       → action EOF            (used by POST /run)
 or_expr       → and_expr ( "OR" and_expr )*
 and_expr      → comparison ( "AND" comparison )*
 comparison    → primary ( ( ">" | "<" | ">=" | "<=" | "==" | "!=" ) primary )?
@@ -24,8 +25,8 @@ function_call → IDENTIFIER "(" [ argument ( "," argument )* ] ")"
 | `IDENTIFIER` | `temp`, `AC_livingroom` | Letters, digits, `_`; must not start with a digit |
 | `NUMBER` | `28`, `21.5`, `-5` | Stored as `float` |
 | `TIME` | `22:00`, `7:30` | `HH:MM`, validated by the parser (00:00–23:59, two-digit minutes) |
-| Comparison | `>` `<` `>=` `<=` `==` `!=` | |
-| Punctuation | `(` `)` `,` | |
+| Comparison | `>` `<` `>=` `<=` `==` `!=` | Looked up in the `SYMBOLS` table, longest match first |
+| Punctuation | `(` `)` `,` | Same table |
 
 ## Precedence (tightest first)
 

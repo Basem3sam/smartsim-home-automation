@@ -219,3 +219,14 @@ def test_function_call_with_two_arguments():
 def test_lexer_class_and_helper_agree():
     text = "IF a > 1 THEN turn_on(b)"
     assert Lexer(text).tokenize() == tokenize(text)
+
+
+# ---------- the SYMBOLS dispatch table ----------
+
+from core.language.lexer import SYMBOLS  # noqa: E402
+
+
+@pytest.mark.parametrize("text, token_type", sorted(SYMBOLS.items(), key=lambda item: item[0]))
+def test_every_symbol_in_the_table_is_recognised(text, token_type):
+    tokens = tokenize(f"a {text} b")
+    assert tokens[1].type is token_type and tokens[1].value == text

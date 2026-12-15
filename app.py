@@ -7,40 +7,50 @@ This file only translates between HTTP and the core. All behaviour lives in
 core/.
 """
 
-import os
-import threading
-
 from flask import Flask, jsonify, render_template, request
-from werkzeug.exceptions import HTTPException
 
 from core.devices.inspector import inspect_device
-from core.errors import SmartSimError, UnknownRuleError, UnknownTargetError
+from core.errors import SmartSimError
 from core.house import build_default_house
+from core.language.explain import check_rules, explain_tree
+from core.language.interpreter import TracingInterpreter
+from core.language.parser import parse_command
 from core.simulation_engine import SimulationEngine
 
 
-class SmartSimState:
-    """Everything one running app owns: a house, its engine and a lock."""
-
-    def __init__(self, house):
-        self.house = house
-        self.engine = SimulationEngine(house)
-        # Flask serves requests on several threads; the House is not
-        # thread-safe, so every request takes this lock while it uses it.
-        self.lock = threading.RLock()
-
-    def reset(self) -> None:
-        """Throw the house away and start again from the default one."""
-        self.house = build_default_house()
-        self.engine = SimulationEngine(self.house)
-
-
 def create_app(house=None) -> Flask:
-    """App factory: each call gets its own house, with no global state."""
+    """App factory: each call gets its own house (tests can pass one in)."""
     app = Flask(__name__)
-    state = SmartSimState(build_default_house() if house is None else house)
-    app.extensions["smartsim"] = state
-    register_error_handlers(app)
+    house = house or build_default_house()
+    state = {"house": house, "engine": SimulationEngine(house)}
+
+    def response(fired=None, explain=None):
+        """The new house state, the rules that fired, and what ran (for the console)."""
+        body = {"state": state["house"].snapshot()}
+        if fired is not None:
+            body["fired"] = [
+                {"rule_id": r.rule_id, "action": r.action, "targets": list(r.targets)}
+                for r in fired
+            ]
+        if explain is not None:
+            body["explain"] = explain
+        return jsonify(body)
+
+    def text_field(name: str) -> str:
+        text = body().get(name)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f'"{name}" must be a non-empty string')
+        return text
+
+    def body() -> dict:
+        """The JSON request body, or {} if there is none."""
+        data = request.get_json(silent=True)
+        return data if isinstance(data, dict) else {}
+
+    @app.errorhandler(SmartSimError)
+    @app.errorhandler(ValueError)
+    def bad_request(exc):
+        return jsonify({"error": str(exc), "type": type(exc).__name__}), 400
 
     @app.get("/")
     def index():
@@ -48,133 +58,96 @@ def create_app(house=None) -> Flask:
 
     @app.get("/state")
     def get_state():
-        with state.lock:
-            return jsonify(state.house.snapshot())
+        return jsonify(state["house"].snapshot())
 
     @app.get("/devices")
     def get_devices():
-        with state.lock:
-            devices = [
-                {**device.to_dict(), "inspect": inspect_device(device)}
-                for device in state.house.devices.values()
-            ]
+        devices = [
+            {**device.to_dict(), "inspect": inspect_device(device)}
+            for device in state["house"].devices.values()
+        ]
         return jsonify({"devices": devices})
 
     @app.post("/add_rule")
     def add_rule():
-        data = read_json_object()
-        text = data.get("rule")
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError('"rule" must be a non-empty string')
-        with state.lock:
-            rule = state.house.add_rule(text)
-            return jsonify({"rule": rule.to_dict(), "state": state.house.snapshot()}), 201
+        text = text_field("rule")
+        rule = state["house"].add_rule(text)
+        explain = {"kind": "rule", "id": rule.rule_id, **explain_tree(text, rule.tree)}
+        return jsonify({
+            "rule": rule.to_dict(),
+            "state": state["house"].snapshot(),
+            "explain": explain,
+        }), 201
 
     @app.delete("/rules/<int:rule_id>")
-    def delete_rule(rule_id):
-        with state.lock:
-            state.house.remove_rule(rule_id)
-            return jsonify({"deleted": rule_id, "state": state.house.snapshot()})
+    def remove_rule(rule_id):
+        state["house"].remove_rule(rule_id)
+        return response()
 
-    @app.post("/devices/<device_id>/action")
-    def device_action(device_id):
-        data = read_json_object()
-        action = data.get("action")
-        if not isinstance(action, str) or not action:
-            raise ValueError('"action" must be a non-empty string')
-        values = [data["value"]] if "value" in data else []
-        with state.lock:
-            try:
-                device = state.house.get_device(device_id)
-            except UnknownTargetError as exc:
-                return error_response(str(exc), type(exc).__name__, 404)
-            state.house.run_action(device_id, action, *values)
-            return jsonify(
-                {"device": device.to_dict(), "state": state.house.snapshot()}
-            )
-
-    @app.post("/reset")
-    def reset():
-        with state.lock:
-            state.reset()
-            return jsonify({"state": state.house.snapshot()})
+    @app.post("/run")
+    def run():
+        """Run one action now, e.g. {"command": "turn_on(hallway_light)"}."""
+        text = text_field("command")
+        interpreter = TracingInterpreter(state["house"])
+        result = state["house"].run_command(text, interpreter)
+        explain = {
+            "kind": "command",
+            **explain_tree(text, parse_command(text)),
+            "trace": interpreter.trace,
+            "targets": list(result.targets),
+        }
+        return response(explain=explain)
 
     @app.post("/simulate")
     def simulate():
-        data = read_json_object()
-        variable = data.get("variable")
-        if not isinstance(variable, str) or not variable:
-            raise ValueError('"variable" must be a non-empty string')
-        if "value" not in data:
-            raise ValueError('"value" is required')
-        with state.lock:
-            fired = state.engine.simulate(variable, data["value"])
-            return jsonify(simulation_response(state, fired))
+        data = body()
+        if "variable" not in data or "value" not in data:
+            raise ValueError('"variable" and "value" are required')
+        house, name = state["house"], data["variable"]
+
+        def read():  # time is stored as minutes; show it as HH:MM
+            return house.time_text if name == "time" else house.get_variable(name)
+
+        before = read()
+        fired = state["engine"].simulate(name, data["value"])
+        explain = {
+            "kind": "simulate",
+            "variable": name,
+            "before": before,
+            "after": read(),
+            "checks": check_rules(house),
+        }
+        return response(fired, explain)
 
     @app.post("/tick")
     def tick():
-        data = read_json_object(required=False)
-        with state.lock:
-            fired = state.engine.tick(data.get("minutes", 1))
-            return jsonify(simulation_response(state, fired))
+        data = body()
+        house = state["house"]
+        start = house.time_text
+        fired = state["engine"].tick(data.get("minutes", 1))
+        explain = {
+            "kind": "tick",
+            "minutes": data.get("minutes", 1),
+            "before": start,
+            "after": house.time_text,
+            "checks": check_rules(house),
+        }
+        return response(fired, explain)
+
+    @app.post("/reset")
+    def reset():
+        # The old house loses its last reference here, so every old
+        # device's __del__ runs (Lab 4).
+        old_ids = list(state["house"].devices)  # names only, no references kept
+        state["house"] = build_default_house()
+        state["engine"] = SimulationEngine(state["house"])
+        return response(explain={"kind": "reset", "destroyed": old_ids})
 
     return app
-
-
-def read_json_object(required: bool = True) -> dict:
-    """The request body as a dict. An empty body counts as {} if not required."""
-    if not required and not request.get_data():
-        return {}
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise ValueError("Request body must be a JSON object")
-    return data
-
-
-def simulation_response(state, fired: list) -> dict:
-    """What /simulate and /tick return: the rules that fired + the new state."""
-    return {
-        "fired": [
-            {
-                "rule_id": result.rule_id,
-                "action": result.action,
-                "targets": list(result.targets),
-            }
-            for result in fired
-        ],
-        "state": state.house.snapshot(),
-    }
-
-
-def error_response(message: str, error_type: str, status: int):
-    return jsonify({"error": message, "type": error_type}), status
-
-
-def register_error_handlers(app: Flask) -> None:
-    """Every error leaves the API as JSON: {"error": ..., "type": ...}."""
-
-    @app.errorhandler(UnknownRuleError)
-    def rule_not_found(exc):
-        return error_response(str(exc), type(exc).__name__, 404)
-
-    @app.errorhandler(SmartSimError)
-    @app.errorhandler(ValueError)
-    def bad_request(exc):
-        return error_response(str(exc), type(exc).__name__, 400)
-
-    @app.errorhandler(HTTPException)
-    def http_error(exc):
-        return error_response(exc.description, type(exc).__name__, exc.code)
-
-    @app.errorhandler(Exception)
-    def unexpected_error(exc):
-        app.logger.exception("Unexpected error")  # details stay on the server
-        return error_response("Internal server error", "InternalError", 500)
 
 
 app = create_app()
 
 
 if __name__ == "__main__":
-    debug = os.environ.get("SMARTSIM_DEBUG", "").lower() in ("1", "true", "yes")
-    app.run(host="127.0.0.1", port=5000, debug=debug)
+    app.run(host="127.0.0.1", port=5000, debug=True)

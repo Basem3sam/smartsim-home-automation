@@ -41,6 +41,3 @@ class EvaluationError(SmartSimError):
 class ValidationError(SmartSimError):
     """A rule is syntactically fine but makes no sense for this house."""
 
-
-class UnknownRuleError(SmartSimError):
-    """No stored rule has the given id (e.g. when deleting a rule)."""
