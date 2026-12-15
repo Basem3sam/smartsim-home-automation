@@ -10,7 +10,7 @@ the live demo script, the study plan and model answers in one place.
 ## Run it
 
 ```bash
-git clone https://github.com/Ahmad-Faraj/smartsim-home-automation.git
+git clone https://github.com/basem3sam/smartsim-home-automation.git
 cd smartsim-home-automation
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
